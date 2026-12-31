@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit tests
+        run: python -m unittest discover -s jiecha/tests -t .
+
+      - name: Run offline evaluation checks
+        run: |
+          export JIECHA_HOME="$(mktemp -d)"
+          python -m jiecha.eval list
+          python -m jiecha.eval.followups
+          python -m jiecha.eval run --label ci-smoke --tier smoke --mode mock
+
+      - name: Smoke test package install and CLI
+        run: |
+          python -m pip install --no-deps .
+          jiecha --help
+          export JIECHA_HOME="$(mktemp -d)"
+          jiecha import examples/chatlab
+          jiecha stats
+          printf '北门\n' | jiecha search --group demo --keyword

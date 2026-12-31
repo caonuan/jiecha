@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jiecha"
+version = "0.1.0"
+description = "本地群聊助手、单群隔离检索与离线评测框架"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+authors = [{name = "jiecha contributors"}]
+keywords = ["chat", "group-chat", "rag", "local-llm", "sqlite", "fts5", "evaluation", "chinese"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Natural Language :: Chinese (Simplified)",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: Chat",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.optional-dependencies]
+vector = ["numpy>=1.24"]
+postgres = ["psycopg>=3.1"]
+speech = ["funasr", "numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/caonuan/jiecha"
+Repository = "https://github.com/caonuan/jiecha"
+Issues = "https://github.com/caonuan/jiecha/issues"
+
+[project.scripts]
+jiecha = "jiecha.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jiecha", "jiecha.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+jiecha = ["example.json", "lexicon/LICENSE", "lexicon/words.tsv", "lexicon/build.py"]

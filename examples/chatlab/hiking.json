@@ -1,0 +1,9 @@
+{
+  "chatlab": {"version": "0.0.2", "exportedAt": 1760000100},
+  "meta": {"type": "group", "groupId": "demo", "name": "周末徒步队", "platform": "wechat"},
+  "members": [],
+  "messages": [
+    {"platformMessageId": "m1", "sender": "demo-a", "accountName": "小麦", "timestamp": 1760000000, "type": 0, "content": "周六在哪里集合？"},
+    {"platformMessageId": "m2", "sender": "demo-b", "accountName": "阿青", "timestamp": 1760000030, "type": 0, "content": "上午九点在公园北门集合，记得带水。", "replyToMessageId": "m1"}
+  ]
+}

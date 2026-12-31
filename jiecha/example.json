@@ -1,0 +1,21 @@
+{
+  "account_id": "demo-secondary",
+  "transport": "mock",
+  "live_send": false,
+  "paused": false,
+  "cooldown_seconds": 30,
+  "ttl_seconds": 120,
+  "default_persona": "concise",
+  "personas": {
+    "concise": {"name": "阿简", "style": "直接给出结论，没把握时说明还需要确认什么。", "max_chars": 160, "emoji": false},
+    "friends": {"name": "饭搭子", "style": "像熟人聊天，轻松一点，不拿群友的隐私开玩笑。", "max_chars": 120, "emoji": true}
+  },
+  "groups": {
+    "demo": {
+      "title": "周末徒步队",
+      "enabled": true,
+      "persona": "friends",
+      "reply_on_mention": true
+    }
+  }
+}
