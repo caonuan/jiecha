@@ -342,10 +342,10 @@ def attach(
         check_binding()
         return group_knowledge.load_for_group(home, group, now=now)
 
-    def query_events(q):
+    def query_events(q, *, as_of=None):
         from . import group_knowledge
         check_binding()
-        return group_knowledge.search_events(home, group, q)
+        return group_knowledge.search_events(home, group, q, as_of=as_of)
 
     search.knowledge = load_knowledge
     search.search_events = query_events

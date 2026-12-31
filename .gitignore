@@ -26,6 +26,9 @@ artifacts/
 *.json
 !jiecha/example.json
 !examples/chatlab/hiking.json
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
 *.json5
 *.ndjson
 *.yaml
@@ -37,12 +40,16 @@ artifacts/
 *.tsv
 !jiecha/lexicon/words.tsv
 *.html
+!web/index.html
+web/node_modules/
+web/dist/
 *.bundle
 *.dump
 *.bak
 *.sql
 *.gz
 *.png
+!docs/assets/*.png
 *.jpeg
 *.jpg
 *.gif

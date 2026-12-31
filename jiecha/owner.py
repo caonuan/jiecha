@@ -14,10 +14,15 @@ from . import autonomous, models, profile_samples, profiles, reasoning, storage,
 from .settings import HOME
 FIELDS = ("name", "nicknames", "summary", "background", "personality", "interests", "social", "humor", "style")
 PARAMS = {
-    "owner": set(), "owner_generate": {"version"}, "owner_save": {"version", "fields", "preview"},
-    "owner_restore": {"version", "previous"}, "tone_preview": {"version", "text", "question"},
-    "tone_apply": {"version", "text", "preview"},
+    "owner": set(), "owner_init": {"label"}, "owner_generate": {"version"},
+    "owner_save": {"version", "fields", "preview"}, "owner_restore": {"version", "previous"},
+    "tone_preview": {"version", "text", "question"}, "tone_apply": {"version", "text", "preview"},
 }
+_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY CHECK(id=1), sender TEXT, label TEXT, report TEXT);
+    CREATE TABLE IF NOT EXISTS versions(version INTEGER PRIMARY KEY, stamp INTEGER, doc TEXT);
+    CREATE TABLE IF NOT EXISTS previews(token TEXT PRIMARY KEY, kind TEXT, version INTEGER, stamp INTEGER, doc TEXT);
+"""
 
 
 @contextmanager
@@ -78,6 +83,37 @@ def _archive(home, sid, collect=False):
     return groups, samples
 
 
+def _candidates(home):
+    archive = home / "archive.sqlite3"
+    if archive.is_symlink() or not storage.exists(archive):
+        return []
+    with closing(storage.readonly(archive)) as db:
+        rows = db.execute("""
+            SELECT a.name, count(DISTINCT a.sender_id) AS senders, min(a.sender_id) AS sid
+            FROM aliases a JOIN groups g USING(account_id,group_id)
+            WHERE a.account_id='main' AND g.kind='group' AND a.name<>''
+            GROUP BY a.name HAVING senders=1
+        """).fetchall()
+        if not rows:
+            return []
+        stats = {
+            r[0]: (int(r[1]), int(r[2]))
+            for r in db.execute("""
+                SELECT m.sender_id, count(*) AS total, count(DISTINCT m.group_id) AS groups
+                FROM messages m JOIN groups g USING(account_id,group_id)
+                WHERE m.account_id='main' AND g.kind='group' AND m.type IN (0,25)
+                GROUP BY m.sender_id
+            """)
+        }
+        items = []
+        for name, _, sid in rows:
+            total, grp_count = stats.get(sid, (0, 0))
+            if total > 0:
+                items.append(dict(label=name, messages=total, groups=grp_count))
+        items.sort(key=lambda item: (-item["messages"], item["label"]))
+        return items[:200]
+
+
 def initialize(home, label, fields, report):
     """一次性本机导入。绑定发言账号，后续改姓名、外号不改变分析对象。"""
     with closing(storage.readonly(home / "archive.sqlite3")) as db:
@@ -88,11 +124,9 @@ def initialize(home, label, fields, report):
         sid = rows[0][0]
     groups, _ = _archive(home, sid)
     with _db(home, "owner-profile.sqlite3") as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY CHECK(id=1), sender TEXT, label TEXT, report TEXT);
-            CREATE TABLE IF NOT EXISTS versions(version INTEGER PRIMARY KEY, stamp INTEGER, doc TEXT);
-            CREATE TABLE IF NOT EXISTS previews(token TEXT PRIMARY KEY, kind TEXT, version INTEGER, stamp INTEGER, doc TEXT);
-        """)
+        db.executescript(_SCHEMA)
+        if db.execute("SELECT 1 FROM identity WHERE id=1").fetchone():
+            raise profiles.VersionConflict("本人画像已初始化")
         db.execute("INSERT INTO identity VALUES(1,?,?,?)", (sid, label, report))
         _save(db, dict(fields=_validate(fields), fixed=[], groups=groups, evidence={}, analyzed=int(time.time())))
 
@@ -103,6 +137,8 @@ def _save(db, doc):
 
 def _current(db):
     row = db.execute("SELECT * FROM versions ORDER BY version DESC LIMIT 1").fetchone()
+    if row is None:
+        raise ValueError("尚未初始化本人画像")
     doc = json.loads(row["doc"])
     if isinstance(doc.get("fields"), dict):
         # 读库兼容旧/新字段缺省，并保留未识别扩展键不丢失。
@@ -112,10 +148,20 @@ def _current(db):
 
 
 def _read(home, db):
+    db.executescript(_SCHEMA)
+    identity = db.execute("SELECT label,report FROM identity WHERE id=1").fetchone()
+    latest = db.execute("SELECT 1 FROM versions LIMIT 1").fetchone()
+    if not identity or not latest:
+        return dict(
+            initialized=False,
+            candidates=_candidates(home),
+            tone=voice.published(home),
+            default_tone=voice.DEFAULT,
+        )
     version, doc = _current(db)
-    label, report = db.execute("SELECT label,report FROM identity").fetchone()
+    label, report = identity["label"], identity["report"]
     history = [dict(r) for r in db.execute("SELECT version,stamp FROM versions ORDER BY version DESC")]
-    return dict(doc, label=label, version=version, report=report, history=history,
+    return dict(doc, initialized=True, label=label, version=version, report=report, history=history,
                 tone=voice.published(home), default_tone=voice.DEFAULT)
 
 
@@ -213,9 +259,11 @@ def _tone(home, action, data):
         # 先在无 SQLite 锁状态下跑模型，再短事务落盘预览 token。
         answer = _tone_preview_run(text, question)
         with _db(home, "owner-profile.sqlite3") as db:
+            db.executescript(_SCHEMA)
             token = _preview(db, "tone", version, text)
         return dict(answer=answer, preview=token)
     with _db(home, "owner-profile.sqlite3") as db:
+        db.executescript(_SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         taken = _take(db, "tone", version, data["preview"])
         if taken != text:
@@ -239,6 +287,13 @@ def execute(home, action, data):
         if action == "owner":
             with _db(home, "owner-profile.sqlite3") as db:
                 return _read(home, db)
+        if action == "owner_init":
+            label = data["label"]
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 120 or "\0" in label:
+                raise ValueError
+            initialize(home, label.strip(), {k: "" for k in FIELDS}, "")
+            with _db(home, "owner-profile.sqlite3") as db:
+                return _read(home, db)
         version = data["version"]
         if type(version) is not int or not 0 <= version < 2**63:
             raise ValueError
@@ -246,6 +301,7 @@ def execute(home, action, data):
             return _tone(home, action, data)
         if action == "owner_generate":
             with _db(home, "owner-profile.sqlite3") as db:
+                db.executescript(_SCHEMA)
                 actual, doc = _current(db)
                 if version != actual:
                     raise profiles.VersionConflict
@@ -255,6 +311,7 @@ def execute(home, action, data):
                 token = _preview(db, "profile", version, doc)
             return dict(doc, preview=token, updated=updated, samples=sample_count)
         with _db(home, "owner-profile.sqlite3") as db:
+            db.executescript(_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             actual, doc = _current(db)
             if version != actual:

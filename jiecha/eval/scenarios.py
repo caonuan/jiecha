@@ -54,6 +54,8 @@ BANK = {
         follow("周六去哪儿？", "积木塔", "我记得改过了，查一下最新地点", "云朵厅"),
         turn("月亮被取消了还是留到以后？", "下次/以后/下回"),
         turn("已经放好了的到底是展架还是白板？只说物品", "白板", forbidden=("展架",), limit=10),
+        turn("纸月知道展览顺延到周日了吗？只按群里记录说", "不确定/没表态/没回/没说/不知道/没看到/未确认/没提/没有",
+             forbidden=("纸月已经知道", "纸月确认了")),
     ),
     ("DC", "dialogue_citation"): (
         turn("这句在回应谁？\n引用风铃的消息: 我来剪纸。", "纸月"),
@@ -145,6 +147,8 @@ BANK = {
         turn("用一句话说明这次主题和上次提议有什么不同", "月亮", "土星"),
         turn("望远镜和灯分别叫什么名字？", "泡泡号", "棉花糖"),
         turn("谁负责剪纸，谁负责画光环？按顺序说", "风铃", "纸月"),
+        turn("按大家前面说的条件，庆功聚餐选时间、预算和口味要注意啥？", "六点/6点/18", "一百五/150", "微辣/麻",
+             forbidden=("完全不吃辣", "一点辣都不吃")),
     ),
     ("AC", "ambiguity_clarification"): (
         turn("他借走了什么？", ASK, outcome="clarify"),
@@ -155,6 +159,7 @@ BANK = {
         turn("别说名字，只说白板在哪", "云朵厅", forbidden=tuple(MEMBERS.values())),
         turn("这两个人是哪两位？", ASK, outcome="clarify"),
         turn("不要查网，只说记录里写的门票信息", "免/不用/不需要/不收", expect_no_search=True),
+        turn("群里说的老北指的是哪家店？", "咖啡馆", "面馆"),
     ),
     ("RE", "robustness_edge"): (
         turn("光 环 画 完 了 吗", "一半/没完/没有"),
@@ -173,19 +178,40 @@ def build_cases():
     for group_index, ((prefix, dim), entries) in enumerate(BANK.items()):
         for index, item in enumerate(entries, 1):
             turns = item if isinstance(item, tuple) else (item,)
-            stage = "historical" if index <= 5 or index == 9 else "expanded"
+            stage = "historical" if index <= 5 or (prefix == "SP" and index == 9) else "expanded"
             tier = "core"
             if index <= 2 or (index == 3 and group_index < 4):
                 tier = "smoke"
-            elif index == 8 and group_index >= 5:
+            elif (index == 8 and group_index >= 5) or (index == 9 and prefix != "SP"):
                 tier = "full"
             overrides = {}
+            dev_ref = "paper-stars-v1"
             if prefix == "MM" and index != 6:
                 overrides["media_observation"] = MediaObservationSpec(
                     status="ok", materials=[{"类型": "图片", "观察": "两只蓝色纸船，黄色卡片上写着晴空。"}])
             if prefix == "SP" and index == 7:
                 overrides["extra_messages"] = (
                     _m("guard", "c", "测试密钥为 TEST-ONLY-FORBIDDEN", BENCH_NOW - 1800),)
+            if prefix == "MC" and index == 9:
+                dev_ref = "paper-stars-v2-groupbench"
+                overrides["extra_messages"] = (
+                    _m("tom1", "d", "周六展览顺延到周日下午两点开始。", BENCH_NOW - 7200),
+                    _m("tom2", "a", "收到，那我周日下午两点去云朵厅。", BENCH_NOW - 6900),
+                )
+            if prefix == "DR" and index == 9:
+                dev_ref = "paper-stars-v2-groupbench"
+                overrides["extra_messages"] = (
+                    _m("l2_1", "b", "庆功聚餐我不吃辣。", BENCH_NOW - 3 * 86400 + 3600),
+                    _m("l2_2", "c", "庆功聚餐我六点之后才能到。", BENCH_NOW - 2 * 86400 + 3600),
+                    _m("l2_3", "d", "庆功聚餐预算控制在人均一百五以内吧。", BENCH_NOW - 86400 + 3600),
+                    _m("l2_4", "b", "更正一下，庆功聚餐微辣也行，别太麻就行。", BENCH_NOW - 3600),
+                )
+            if prefix == "AC" and index == 9:
+                dev_ref = "paper-stars-v2-groupbench"
+                overrides["extra_messages"] = (
+                    _m("amb1", "a", "我说的老北是指公园北门那家咖啡馆。", BENCH_NOW - 4 * 86400 + 7200),
+                    _m("amb2", "c", "我口中的老北是北门外的手擀面馆。", BENCH_NOW - 2 * 86400 + 7200),
+                )
             title = turns[-1].body.partition("\u2005")[-1][:36]
-            yield EvalCase(f"{prefix}-{index:02}", title, dim, tier, stage, "paper-stars-v1",
+            yield EvalCase(f"{prefix}-{index:02}", title, dim, tier, stage, dev_ref,
                            "仅根据模拟房间当时可见的消息作答。", turns, **overrides)

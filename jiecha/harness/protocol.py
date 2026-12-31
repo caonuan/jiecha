@@ -28,7 +28,7 @@ SCHEMA = {
     "interaction": "",
     "mentions": "query",
     "search": "query person limit start end",
-    "search_events": "query",
+    "search_events": "query as_of",
     "read": "query person mode limit cursor start end",
     "context": "ref before after",
     "profile": "person",
@@ -274,8 +274,9 @@ _EXTRA_ARCHIVE_TOOLS = {
         "term": {"type": "string"},
         "ref": {"type": "string"},
     }, ("term",)),
-    "search_events": _fn("search_events", "查本群历史事件与计划变更记录", {
+    "search_events": _fn("search_events", "查本群历史事件与计划变更记录（支持按 as_of 回溯当时有效版本）", {
         "query": {"type": "string", "description": "事件关键词，空串返回近期全部"},
+        "as_of": {"type": "string", "description": "可选历史时间点 YYYY-MM-DD 或 YYYY-MM-DD HH:MM"},
     }),
     "calculate": _fn("calculate", "计算金额数值", {
         "items": {"type": "array", "items": {"type": "string"}},

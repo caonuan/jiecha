@@ -10,7 +10,7 @@ import re
 import sqlite3
 import time
 
-from . import autonomous, models, reasoning as r, safety, sqlite_util
+from . import autonomous, chunks, models, reasoning as r, safety, sqlite_util
 from .settings import ASSISTANT_NAME
 
 DB_NAME = "group-knowledge.sqlite3"
@@ -82,12 +82,13 @@ _EXTRACT_SYSTEM = (
     "从这一批新消息里只提炼两类长期有价值的信息，严格输出单个 JSON 对象（无代码块、无解释）：\n"
     '{"jargon":[{"term":"黑话或梗词","meaning":"简洁解释(<=40字)","example":"简短出处(<=30字)"}],'
     '"events":[{"topic":"简短主题键(<=16字，便于同主题更新覆盖)","summary":"明确事实或计划(<=60字)",'
-    '"actors":"涉及成员","event_date":"YYYY-MM-DD或空","action":"new|update|cancel"}]}\n'
+    '"actors":"涉及成员","event_date":"YYYY-MM-DD或空","action":"new|update|cancel","msg_idx":1}]}\n'
     "规则：\n"
     "1. jargon 只收真正属于本群或圈子内部的黑话、自创外号、高频梗或特有简称（外人一眼看不懂的）；"
     "普通汉语词汇、常见人名、一次性废话一律不收；没有就返回 []。\n"
     "2. events 只收明确发生的群约饭/聚会/出行/团建/买大件/比赛结果/计划变更或取消；"
-    "如果新消息更正了已有【当前有效动态】中的同一件事，复用相近 topic 并设 action=\"update\"（取消设 \"cancel\"）；"
+    "如果新消息更正了已有【当前有效动态】中的同一件事（包括改期、改地点或改时间），复用相近 topic 并设 action=\"update\"（取消设 \"cancel\"）；"
+    "msg_idx 填对应那条消息在【新群聊记录】中的 1-based 编号（拿不准可省略）；"
     "普通闲聊吹水一律不收；没有就返回 []。\n"
     "3. 严禁记录手机号、微信号、密码、验证码、精确家庭住址等隐私信息。"
 )
@@ -126,6 +127,38 @@ def _clean_text(value, limit):
 
 def _norm_topic(topic: str) -> str:
     return re.sub(r"[\s，,。！？!?\-—_:：/·]+", "", (topic or "").strip()).casefold()
+
+
+def _parse_as_of(value) -> float | None:
+    """将 Unix 时间戳或 YYYY-MM-DD[ HH:MM[:SS]] 解析为双时态回溯点（CST +08:00）。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("无效的 as_of 时间")
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if not 0 <= ts < 253402300800:
+            raise ValueError("无效的 as_of 时间")
+        return ts
+    if not isinstance(value, str):
+        raise ValueError("无效的 as_of 时间")
+    text = value.strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        ts = float(text)
+        if not 0 <= ts < 253402300800:
+            raise ValueError("无效的 as_of 时间")
+        return ts
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?", text)
+    if not m:
+        raise ValueError("无效的 as_of 时间")
+    year, month, day = int(m[1]), int(m[2]), int(m[3])
+    if m[4] is None:
+        dt = datetime(year, month, day, 23, 59, 59, tzinfo=r._CST)
+    else:
+        dt = datetime(year, month, day, int(m[4]), int(m[5]), int(m[6] or 0), tzinfo=r._CST)
+    return dt.timestamp()
 
 
 def _topic_matches(a: str, b: str) -> bool:
@@ -216,45 +249,50 @@ def apply_events(
         if not topic or not summary:
             continue
 
-        matched = [
-            row for row in active_rows
-            if _topic_matches(row["topic"], topic)
-            and not (event_date and row["event_date"] and row["event_date"] != event_date)
-        ]
+        item_valid_from = item.get("valid_from")
+        ev_valid_from = float(item_valid_from) if isinstance(item_valid_from, (int, float)) and not isinstance(item_valid_from, bool) and item_valid_from > 0 else valid_from
+        item_src = item.get("source_msg_id")
+        ev_source_msg_id = item_src if type(item_src) is int and item_src > 0 else source_msg_id
+
+        # new 仅在同日期/无日期冲突时判重，避免不同日期的常规活动互相覆写；
+        # update / cancel 允许跨日期覆写同主题有效事件（如“周六徒步改到周日”），若多条同主题活跃则优先匹配原日期一致者。
+        topic_matched = [row for row in active_rows if _topic_matches(row["topic"], topic)]
+        if action == "new":
+            matched = [
+                row for row in topic_matched
+                if not (event_date and row["event_date"] and row["event_date"] != event_date)
+            ]
+        else:
+            exact_date = [
+                row for row in topic_matched
+                if event_date and row["event_date"] and row["event_date"] == event_date
+            ]
+            matched = exact_date or topic_matched
+
         # 相同主题且摘要几乎一致时视为重复提取，不重复插入。
         if action == "new" and matched and _norm_topic(matched[0]["summary"]) == _norm_topic(summary):
             continue
 
-        if action == "cancel" and matched:
-            # 取消已有事件：直接在原行置为 cancelled 并记录更正摘要与失效时间，避免插入重复取消行。
-            for old in matched:
-                conn.execute(
-                    """UPDATE group_events SET status='cancelled', summary=?, valid_until=?, recorded_at=?
-                       WHERE id=? AND group_id=? AND status='active'""",
-                    (summary, valid_from, now, old["id"], group_id),
-                )
-            active_rows = [row for row in active_rows if row["id"] not in {m["id"] for m in matched}]
-            saved += 1
-            continue
-
         new_status = "cancelled" if action == "cancel" else "active"
+        new_valid_until = ev_valid_from if action == "cancel" else None
         cur = conn.execute(
             """INSERT INTO group_events
                (group_id,topic,summary,actors,event_date,status,valid_from,valid_until,recorded_at,superseded_by,source_msg_id)
-               VALUES(?,?,?,?,?,?,?,NULL,?,NULL,?)""",
-            (group_id, topic, summary, actors, event_date, new_status, valid_from, now, source_msg_id),
+               VALUES(?,?,?,?,?,?,?,?,?,NULL,?)""",
+            (group_id, topic, summary, actors, event_date, new_status, ev_valid_from, new_valid_until, now, ev_source_msg_id),
         )
         new_id = cur.lastrowid
-        if matched and action == "update":
+        if matched and action in ("update", "cancel"):
+            # 保留旧事件原始摘要并只更新其失效边界与 superseded_by，支持双时态 as_of 历史回溯与变更链追踪。
             for old in matched:
                 conn.execute(
                     """UPDATE group_events SET status='superseded', valid_until=?, superseded_by=?
                        WHERE id=? AND group_id=? AND status='active'""",
-                    (valid_from, new_id, old["id"], group_id),
+                    (ev_valid_from, new_id, old["id"], group_id),
                 )
             active_rows = [row for row in active_rows if row["id"] not in {m["id"] for m in matched}]
         if new_status == "active":
-            active_rows.insert(0, dict(id=new_id, topic=topic, summary=summary, event_date=event_date, valid_from=valid_from))
+            active_rows.insert(0, dict(id=new_id, topic=topic, summary=summary, event_date=event_date, valid_from=ev_valid_from))
         saved += 1
     if saved:
         conn.execute(
@@ -292,8 +330,9 @@ def extract_batch(
 ) -> dict:
     """对单群一批新消息执行离线提取，更新黑话表与双时态事件表。"""
     now = time.time() if now is None else float(now)
-    generate = generate or (lambda msgs: models.complete(msgs, max_tokens=768, temperature=0.1))
+    generate = generate or (lambda msgs: models.complete_fast(msgs, max_tokens=768, temperature=0.1))
     cleaned = []
+    cleaned_meta = []
     max_id = 0
     max_ts = 0.0
     for row in rows:
@@ -311,6 +350,7 @@ def extract_batch(
         sender = _clean_text(row.get("sender_name") or "群友", 24) or "群友"
         stamp = datetime.fromtimestamp(ts, r._CST).strftime("%m-%d %H:%M") if ts > 0 else ""
         cleaned.append(f"{stamp} {sender}: {body}".strip())
+        cleaned_meta.append((mid, ts))
 
     with closing(_connect(home, readonly=False)) as conn:
         if not cleaned:
@@ -344,11 +384,13 @@ def extract_batch(
             )
         ]
 
+        batch_lines = cleaned[-_MAX_BATCH_ROWS:]
+        batch_meta = cleaned_meta[-_MAX_BATCH_ROWS:]
         payload = {
             "当前日期": datetime.fromtimestamp(max_ts or now, r._CST).strftime("%Y-%m-%d"),
             "当前有效动态": existing_events,
             "已知黑话词": existing_jargon,
-            "新群聊记录": cleaned[-_MAX_BATCH_ROWS:],
+            "新群聊记录": [f"[{idx}] {line}" for idx, line in enumerate(batch_lines, 1)],
         }
         with autonomous.budget(25):
             raw = generate([
@@ -360,7 +402,20 @@ def extract_batch(
             # 模型输出坏 JSON 或无 JSON 时不推进游标，留待下一轮重试。
             return {"jargon": 0, "events": 0, "scanned": 0}
         j_items = parsed.get("jargon") if isinstance(parsed.get("jargon"), list) else []
-        e_items = parsed.get("events") if isinstance(parsed.get("events"), list) else []
+        raw_events = parsed.get("events") if isinstance(parsed.get("events"), list) else []
+        e_items = []
+        for item in raw_events:
+            if not isinstance(item, dict):
+                continue
+            enriched = dict(item)
+            idx = item.get("msg_idx")
+            if type(idx) is int and 1 <= idx <= len(batch_meta):
+                src_id, src_ts = batch_meta[idx - 1]
+                if src_id > 0:
+                    enriched["source_msg_id"] = src_id
+                if src_ts > 0:
+                    enriched["valid_from"] = src_ts
+            e_items.append(enriched)
 
         with conn:
             j_cnt = upsert_jargon(conn, group_id, j_items, now)
@@ -392,7 +447,7 @@ def refresh_roster(
 ) -> int:
     """从本群近期公开聊天聚合全群活跃成员的极简接梗速写卡（绝不读取画像库），供首轮零延迟加载。"""
     now = time.time() if now is None else float(now)
-    generate = generate or (lambda msgs: models.complete(msgs, max_tokens=1024, temperature=0.15))
+    generate = generate or (lambda msgs: models.complete_fast(msgs, max_tokens=1024, temperature=0.15))
     since = now - days * 86400
     top_members = db.execute(
         """SELECT sender_name, count(*) AS cnt FROM messages
@@ -649,11 +704,10 @@ def load_for_group(home: Path | None, group_id: str, *, now: float | None = None
         return empty
 
 
-def search_events(home: Path | None, group_id: str, query: str, *, limit: int = 10) -> list[dict]:
-    """按本群检索历史事件与变更记录（包含已更正/已取消状态与起止时间），严格单群隔离。"""
+def load_jargon(home: Path | None, group_id: str, *, limit: int = 30, min_confidence: float = 0.65) -> list[dict]:
+    """只读读取本群已学黑话/梗词，严格单群隔离。"""
     if not home or not group_id:
         return []
-    q = (query or "").strip()
     try:
         conn = _connect(Path(home), readonly=True)
     except sqlite3.Error:
@@ -662,27 +716,116 @@ def search_events(home: Path | None, group_id: str, query: str, *, limit: int = 
         return []
     try:
         with closing(conn):
-            if q:
-                tokens = [tok for tok in re.split(r"[\s，,。！？!?/]+", q) if tok]
-                rows = conn.execute(
-                    """SELECT id, topic, summary, actors, event_date, status, valid_from, valid_until
-                       FROM group_events WHERE group_id=? ORDER BY id DESC LIMIT 120""",
-                    (group_id,),
-                ).fetchall()
-                scored = []
-                for row in rows:
-                    hay = f"{row['topic']} {row['summary']} {row['actors']} {row['event_date']}".casefold()
-                    hits = sum(1 for tok in tokens if tok.casefold() in hay)
-                    if hits:
-                        scored.append((hits, row["id"], row))
-                scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-                picked = [x[2] for x in scored[:limit]]
+            rows = conn.execute(
+                """SELECT term, meaning, example, confidence, seen_count, updated_at
+                   FROM group_jargon WHERE group_id=? AND confidence>=?
+                   ORDER BY confidence DESC, seen_count DESC, term ASC LIMIT ?""",
+                (group_id, float(min_confidence), max(1, min(int(limit), 100))),
+            ).fetchall()
+            return [
+                dict(
+                    term=row["term"],
+                    meaning=row["meaning"],
+                    example=row["example"],
+                    confidence=round(float(row["confidence"]), 2),
+                    seen_count=int(row["seen_count"]),
+                )
+                for row in rows
+            ]
+    except sqlite3.Error:
+        return []
+
+
+def search_events(
+    home: Path | None,
+    group_id: str,
+    query: str = "",
+    *,
+    as_of=None,
+    include_lineage: bool = True,
+    limit: int = 10,
+) -> list[dict]:
+    """按本群检索历史事件与双时态变更链（支持 as_of 历史时间点回溯与中文双字匹配），严格单群隔离。"""
+    if not home or not group_id:
+        return []
+    q = (query or "").strip()
+    as_of_ts = _parse_as_of(as_of)
+    limit = max(1, min(int(limit), 50))
+    try:
+        conn = _connect(Path(home), readonly=True)
+    except sqlite3.Error:
+        return []
+    if conn is None:
+        return []
+    try:
+        with closing(conn):
+            all_rows = conn.execute(
+                """SELECT id, topic, summary, actors, event_date, status,
+                          valid_from, valid_until, superseded_by, source_msg_id
+                   FROM group_events WHERE group_id=? ORDER BY id DESC LIMIT 1000""",
+                (group_id,),
+            ).fetchall()
+            by_id = {row["id"]: row for row in all_rows}
+            predecessors: dict[int, list[sqlite3.Row]] = {}
+            for row in all_rows:
+                sup = row["superseded_by"]
+                if sup is not None:
+                    predecessors.setdefault(sup, []).append(row)
+
+            def _lineage_for(row_id: int) -> list[dict]:
+                trail = []
+                visited = {row_id}
+                queue = list(predecessors.get(row_id, ()))
+                while queue and len(trail) < 6:
+                    prev = queue.pop(0)
+                    if prev["id"] in visited:
+                        continue
+                    visited.add(prev["id"])
+                    trail.append(dict(
+                        id=prev["id"],
+                        summary=prev["summary"],
+                        event_date=prev["event_date"],
+                        status=prev["status"],
+                        valid_from=datetime.fromtimestamp(prev["valid_from"], r._CST).strftime("%Y-%m-%d %H:%M"),
+                        valid_until=(
+                            datetime.fromtimestamp(prev["valid_until"], r._CST).strftime("%Y-%m-%d %H:%M")
+                            if prev["valid_until"]
+                            else ""
+                        ),
+                        source_msg_id=prev["source_msg_id"],
+                    ))
+                    queue.extend(predecessors.get(prev["id"], ()))
+                trail.sort(key=lambda item: item["id"])
+                return trail
+
+            if as_of_ts is not None:
+                # 双时态 Point-in-Time 查询：返回在 as_of_ts 这一时刻正处于有效区间 [valid_from, valid_until) 的版本。
+                pool = [
+                    row for row in all_rows
+                    if row["valid_from"] <= as_of_ts
+                    and (row["valid_until"] is None or row["valid_until"] > as_of_ts)
+                    and row["status"] != "cancelled"
+                ]
             else:
-                picked = conn.execute(
-                    """SELECT id, topic, summary, actors, event_date, status, valid_from, valid_until
-                       FROM group_events WHERE group_id=? ORDER BY id DESC LIMIT ?""",
-                    (group_id, limit),
-                ).fetchall()
+                pool = list(all_rows)
+
+            if q:
+                q_cf = q.casefold()
+                q_tokens = list(dict.fromkeys(chunks.tokens(q)))[:32]
+                q_parts = [tok.casefold() for tok in re.split(r"[\s，,。！？!?/]+", q) if tok]
+                scored = []
+                for row in pool:
+                    hay = f"{row['topic']} {row['summary']} {row['actors']} {row['event_date']}".casefold()
+                    exact = 1 if q_cf in hay else 0
+                    part_hits = sum(1 for tok in q_parts if tok in hay)
+                    tok_hits = sum(1 for tok in q_tokens if tok in hay)
+                    if exact or part_hits or tok_hits:
+                        scored.append((exact, part_hits, tok_hits, row["id"], row))
+                scored.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+                picked = [x[4] for x in scored[:limit]]
+            else:
+                picked = pool[:limit]
+
             out = []
             for row in picked:
                 vf = datetime.fromtimestamp(row["valid_from"], r._CST).strftime("%Y-%m-%d %H:%M")
@@ -691,15 +834,23 @@ def search_events(home: Path | None, group_id: str, query: str, *, limit: int = 
                     if row["valid_until"]
                     else ""
                 )
-                out.append(dict(
+                item = dict(
+                    id=row["id"],
                     topic=row["topic"],
                     summary=row["summary"],
                     actors=row["actors"],
                     event_date=row["event_date"],
-                    status=row["status"],
+                    status="active" if as_of_ts is not None else row["status"],
+                    current_status=row["status"],
                     valid_from=vf,
                     valid_until=vu,
-                ))
+                    source_msg_id=row["source_msg_id"],
+                )
+                if include_lineage:
+                    lin = _lineage_for(row["id"])
+                    if lin:
+                        item["lineage"] = lin
+                out.append(item)
             return out
     except sqlite3.Error:
         return []

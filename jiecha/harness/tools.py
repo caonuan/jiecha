@@ -137,7 +137,11 @@ def execute(s, a, visible):
             if op == "search_events":
                 if not api.search_events:
                     return "（本群暂无历史事件记录）"
-                ev_rows = api.search_events(a.get("query", ""))
+                as_of = a.get("as_of")
+                try:
+                    ev_rows = api.search_events(a.get("query", ""), as_of=as_of) if as_of else api.search_events(a.get("query", ""))
+                except TypeError:
+                    ev_rows = api.search_events(a.get("query", ""))
                 s.check()
                 if not ev_rows:
                     return "（未找到匹配的历史事件记录）"
@@ -147,9 +151,14 @@ def execute(s, a, visible):
                     st = status_cn.get(ev.get("status"), ev.get("status") or "")
                     dt_tag = f" 涉及日期:{ev['event_date']}" if ev.get("event_date") else ""
                     until_tag = f" -> 失效:{ev['valid_until']}" if ev.get("valid_until") else ""
-                    lines.append(
+                    line = (
                         f"- [{st}] {ev['topic']}：{ev['summary']}{dt_tag}（记录:{ev['valid_from']}{until_tag}）"
                     )
+                    lineage = ev.get("lineage") or []
+                    if lineage:
+                        prev_parts = " -> ".join(f"{p['summary']}({p['valid_from']})" for p in lineage[-2:])
+                        line += f" ｜ 变更前：{prev_parts}"
+                    lines.append(line)
                 return "\n".join(lines)
             rows = recent(s) if op == "recent" else query(s, a, visible)
             s.check()

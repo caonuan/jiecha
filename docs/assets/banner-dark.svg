@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="接茬 · jiecha — Local-First Chinese Group-Chat Agent &amp; Offline Evaluation Framework">
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <radialGradient id="glow-dark" cx="82%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.16"/>
+      <stop offset="60%" stop-color="#3b82f6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="icon-bg-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#1e40af"/>
+    </linearGradient>
+    <linearGradient id="bubble-accent-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <pattern id="dots-dark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#334155" fill-opacity="0.48"/>
+    </pattern>
+    <filter id="card-shadow-dark" x="-8%" y="-8%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+
+  <!-- Base card -->
+  <rect x="1" y="1" width="1198" height="278" rx="18" fill="url(#bg-dark)" stroke="#243042" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1198" height="278" rx="18" fill="url(#dots-dark)"/>
+  <rect x="1" y="1" width="1198" height="278" rx="18" fill="url(#glow-dark)"/>
+
+  <!-- Left brand emblem: Group-Isolated interlocking chat bubbles -->
+  <g transform="translate(48, 84)">
+    <rect x="0" y="0" width="112" height="112" rx="26" fill="url(#icon-bg-dark)" filter="url(#card-shadow-dark)"/>
+    <rect x="4" y="4" width="104" height="104" rx="22" fill="none" stroke="#5eead4" stroke-opacity="0.28" stroke-width="1.2"/>
+    <!-- Upper-left incoming bubble -->
+    <path d="M22 30 C22 24.5 26.5 20 32 20 H66 C71.5 20 76 24.5 76 30 V44 C76 49.5 71.5 54 66 54 H39 L26 62 L28.5 53.2 C24.7 51.7 22 48.2 22 44 Z" fill="#f8fafc" fill-opacity="0.96"/>
+    <rect x="34" y="31" width="21" height="4.4" rx="2.2" fill="#0f766e" fill-opacity="0.9"/>
+    <rect x="34" y="40" width="31" height="4.4" rx="2.2" fill="#94a3b8" fill-opacity="0.75"/>
+    <!-- Lower-right reply bubble catching the cue -->
+    <path d="M36 68 C36 62.5 40.5 58 46 58 H80 C85.5 58 90 62.5 90 68 V78 C90 82 87.6 85.4 84.2 87 L87 95 L74 88 H46 C40.5 88 36 83.5 36 78 Z" fill="#5eead4" fill-opacity="0.95"/>
+    <rect x="48" y="68" width="28" height="4.4" rx="2.2" fill="#0f172a" fill-opacity="0.88"/>
+    <circle cx="51" cy="78.8" r="2.7" fill="#0f172a" fill-opacity="0.82"/>
+    <rect x="58" y="76.6" width="20" height="4.4" rx="2.2" fill="#0f172a" fill-opacity="0.65"/>
+  </g>
+
+  <!-- Title & tagline -->
+  <g transform="translate(188, 0)">
+    <text x="0" y="98" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="52" font-weight="700" fill="#f8fafc" letter-spacing="1">接茬</text>
+    <circle cx="124" cy="82" r="4.5" fill="#2dd4bf"/>
+    <text x="144" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="600" fill="#2dd4bf" letter-spacing="-0.5">jiecha</text>
+
+    <text x="2" y="138" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18.5" font-weight="500" fill="#cbd5e1">让本地大模型在中文群聊里，真正接得住茬</text>
+    <text x="2" y="165" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#94a3b8" letter-spacing="0.2">Local-First Chinese Group-Chat Agent &amp; Offline Evaluation Framework</text>
+  </g>
+
+  <!-- Feature pills -->
+  <g transform="translate(188, 196)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600">
+    <!-- Pill 1 -->
+    <rect x="0" y="0" width="164" height="30" rx="15" fill="#161f2e" stroke="#2a384f" stroke-width="1"/>
+    <circle cx="15" cy="15" r="3.4" fill="#34d399"/>
+    <text x="26" y="19" fill="#e2e8f0">Zero Dependencies</text>
+
+    <!-- Pill 2 -->
+    <rect x="176" y="0" width="232" height="30" rx="15" fill="#161f2e" stroke="#2a384f" stroke-width="1"/>
+    <circle cx="191" cy="15" r="3.4" fill="#38bdf8"/>
+    <text x="202" y="19" fill="#e2e8f0">Group-Isolated · 127.0.0.1</text>
+
+    <!-- Pill 3 -->
+    <rect x="420" y="0" width="210" height="30" rx="15" fill="#161f2e" stroke="#2a384f" stroke-width="1"/>
+    <circle cx="435" cy="15" r="3.4" fill="#a78bfa"/>
+    <text x="446" y="19" fill="#e2e8f0">116-Case + Social Arena</text>
+  </g>
+
+  <!-- Right decorative sandbox preview card -->
+  <g transform="translate(862, 40)" filter="url(#card-shadow-dark)">
+    <rect x="0" y="0" width="290" height="200" rx="14" fill="#131b28" stroke="#263449" stroke-width="1.2"/>
+    <!-- Card header -->
+    <rect x="0" y="0" width="290" height="34" rx="14" fill="#1a2435"/>
+    <rect x="0" y="20" width="290" height="14" fill="#1a2435"/>
+    <line x1="0" y1="34" x2="290" y2="34" stroke="#263449" stroke-width="1"/>
+    <circle cx="18" cy="17" r="4" fill="#475569"/>
+    <circle cx="32" cy="17" r="4" fill="#475569"/>
+    <circle cx="46" cy="17" r="4" fill="#475569"/>
+    <text x="274" y="21" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#2dd4bf">scope: group_isolated</text>
+
+    <!-- Incoming message bubble 1 -->
+    <rect x="16" y="48" width="168" height="34" rx="10" fill="#1e293b"/>
+    <rect x="26" y="57" width="66" height="5" rx="2.5" fill="#94a3b8" fill-opacity="0.8"/>
+    <rect x="26" y="67" width="132" height="5" rx="2.5" fill="#64748b" fill-opacity="0.7"/>
+
+    <!-- Tool call trace bar -->
+    <rect x="16" y="92" width="258" height="26" rx="7" fill="#0f2928" stroke="#115e59" stroke-width="1"/>
+    <circle cx="30" cy="105" r="3" fill="#2dd4bf"/>
+    <text x="41" y="109" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#5eead4">fts5 + events -&gt; read_only()</text>
+
+    <!-- Assistant grounded reply bubble -->
+    <rect x="86" y="128" width="188" height="34" rx="10" fill="url(#bubble-accent-dark)"/>
+    <rect x="98" y="137" width="114" height="5" rx="2.5" fill="#f8fafc" fill-opacity="0.95"/>
+    <rect x="98" y="147" width="148" height="5" rx="2.5" fill="#99f6e4" fill-opacity="0.85"/>
+
+    <!-- Footer status badges -->
+    <line x1="16" y1="173" x2="274" y2="173" stroke="#223044" stroke-width="1"/>
+    <text x="16" y="189" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#94a3b8">SQLite FTS5</text>
+    <text x="139" y="189" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#94a3b8">Burst &amp; Quote</text>
+    <text x="274" y="189" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#2dd4bf">LOOPBACK ONLY</text>
+  </g>
+</svg>

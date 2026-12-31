@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .chunks import rebuild
-from . import postgres
+from . import importers, postgres
 
 _PLACEHOLDERS = {"UNKNOWN", "SYSTEM", "NULL", "0", "-1"}
 # 已认领的同一条主号媒体若仍然只有占位，保留经副号获得的说明。正式正文始终优先。
@@ -276,6 +276,7 @@ def import_directory(conn: sqlite3.Connection, directory: str | Path,
                 """, (digest, account_id, digest)).rowcount != 1:
                     raise ValueError("清单来自不同账号，请分开导入")
                 continue
+            doc = importers.normalize(doc, mtime)
             try:
                 meta = doc["meta"]
                 if (meta.get("type") == "private" and not meta.get("groupId")

@@ -12,7 +12,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from . import indexer, ingest, models, people, qdrant, settings, storage
+from . import group_knowledge, indexer, ingest, insights, mcp_server, models, people, qdrant, settings, storage, web
 from .scope import scoped_agent
 from .search import search
 from .transport import DesktopTransport, Incoming, MockTransport
@@ -31,7 +31,7 @@ def parser():
         "action", choices=("enable", "sync", "disable"))
     if settings.FETCH is not None:
         sub.add_parser("sync", help="从只读桥接源增量导入")
-    sub.add_parser("import", help="导入本地 ChatLab 目录").add_argument("directory", type=Path)
+    sub.add_parser("import", help="导入本地 ChatLab / Telegram / Discord 导出目录").add_argument("directory", type=Path)
     sub.add_parser("index", help="补齐语义索引").add_argument("--limit", type=int)
     sub.add_parser("groups", help="列出会话")
     sub.add_parser("people", help="列出成员，按昵称或已确认称呼匹配").add_argument("--name")
@@ -66,6 +66,24 @@ def parser():
             x.add_argument("--request-id", required=True)
     sub.add_parser("preview", help="仅查看草稿，不发送").add_argument("draft_id")
     sub.add_parser("confirm", help="确认有效草稿").add_argument("draft_id")
+    w = sub.add_parser("web", help="启动本地回环 Web 工作台服务")
+    w.add_argument("--host", default="127.0.0.1", help="监听地址（仅允许 127.0.0.1 / ::1 / localhost）")
+    w.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    w.add_argument("--static-dir", type=Path, help="已构建的前端静态目录（默认自动查找 web/dist）")
+    ins = sub.add_parser("insights", help="查看单群确定性统计洞察（活跃排行、时段分布与回复互动）")
+    ins.add_argument("group", help="目标群 ID")
+    ins.add_argument("--since", type=int, help="含起点，Unix 秒")
+    ins.add_argument("--until", type=int, help="不含终点，Unix 秒")
+    ins.add_argument("--top", type=int, default=10, choices=range(1, 51), metavar="1-50")
+    kn = sub.add_parser("knowledge", help="查看单群已沉淀的双时态事件与黑话词条")
+    kn.add_argument("group", help="目标群 ID")
+    kn.add_argument("--query", default="", help="事件检索关键词")
+    kn.add_argument("--as-of", dest="as_of", help="历史回溯时间点（YYYY-MM-DD 或 YYYY-MM-DD HH:MM）")
+    kn.add_argument("--limit", type=int, default=10, choices=range(1, 51), metavar="1-50")
+    kn.add_argument("--jargon", action="store_true", help="查看本群黑话列表而非事件")
+    mcp = sub.add_parser("mcp", help="启动单群物理隔离的只读本地 stdio MCP Server")
+    mcp.add_argument("--group", required=True, help="物理绑定的单个群 ID（拒绝私聊与跨群）")
+    mcp.add_argument("--keyword", action="store_true", help="仅使用 FTS5 关键词检索（零模型依赖）")
     return p
 
 
@@ -145,6 +163,14 @@ def execute(args):
     if home.is_symlink() or home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o077:
         raise PermissionError("数据目录须为当前用户独占且权限为 0700，请先执行 chmod 700 并确认不是软链")
     cmd = args.command
+    if cmd == "web":
+        return web.serve(home, host=args.host, port=args.port, static_dir=args.static_dir)
+    if cmd == "mcp":
+        return mcp_server.serve_stdio(home, args.group, keyword_only=args.keyword)
+    if cmd == "knowledge":
+        if args.jargon:
+            return group_knowledge.load_jargon(home, args.group, limit=args.limit)
+        return group_knowledge.search_events(home, args.group, args.query, as_of=args.as_of, limit=args.limit)
     if cmd == "index":
         return indexer.run_index(home, args.limit)
     if cmd in ("send", "preview", "confirm", "draft", "simulate", "poll", "watch", "recent"):
@@ -175,6 +201,8 @@ def execute(args):
                        max(timestamp) last_at FROM groups g JOIN messages USING(account_id,group_id)
                 WHERE g.account_id='main' GROUP BY g.account_id,g.group_id ORDER BY last_at DESC
             """)]
+        if cmd == "insights":
+            return insights.analyze_group(conn, args.group, since=args.since, until=args.until, top_n=args.top)
         if cmd == "people":
             return people.people(conn, args.name)
         if cmd == "aliases":
@@ -260,6 +288,14 @@ _SAFE_ERROR_PREFIXES = (
     "请核对桌面当前账号",
     "查询不能为空",
     "查询范围无效",
+    "本地 Web 服务仅允许",
+    "本地 Web 服务端口",
+    "静态前端目录",
+    "未找到指定群聊",
+    "仅允许分析群聊记录",
+    "仅允许绑定",
+    "无效的 as_of 时间",
+    "未找到本地聊天归档",
 )
 
 
@@ -289,6 +325,8 @@ def main():
     args = parser().parse_args()
     try:
         result = execute(args)
+        if args.command in ("web", "mcp"):
+            return int(result or 0)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except KeyboardInterrupt:
         return 130

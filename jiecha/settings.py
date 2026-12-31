@@ -22,6 +22,8 @@ KEY_FILE_ENV = "JIECHA_CHAT_KEY_FILE"
 KEY_FILE = CONFIG / "model.env"
 REQUIRE_CHAT_KEY = False
 CHAT_MODEL = os.getenv("JIECHA_CHAT_MODEL", "").strip()
+FAST_MODEL = os.getenv("JIECHA_FAST_MODEL", "").strip()
+FAST_KEY_ENV = "JIECHA_FAST_KEY"
 VISION_MODEL = os.getenv("JIECHA_VISION_MODEL", "").strip()
 EMBED_MODEL = os.getenv("JIECHA_EMBED_MODEL", "qwen3-embedding-0.6b").strip() or "qwen3-embedding-0.6b"
 
@@ -70,16 +72,26 @@ def _port(name, default):
     return value
 
 
+def _optional_port(name, fallback):
+    raw = os.getenv(name, "").strip()
+    return _port(name, fallback) if raw else fallback
+
+
 CHAT_PORT = _port("JIECHA_CHAT_PORT", 8000)
+FAST_PORT = _optional_port("JIECHA_FAST_PORT", CHAT_PORT)
 EMBED_PORT = _port("JIECHA_EMBED_PORT", 8001)
 SEARCH_PORT = _port("JIECHA_SEARCH_PORT", 8002)
 QDRANT_PORT = _port("JIECHA_QDRANT_PORT", 6333)
-if SEARCH_PORT in (CHAT_PORT, EMBED_PORT):
+if SEARCH_PORT in (CHAT_PORT, FAST_PORT, EMBED_PORT):
     raise ValueError("搜索服务端口必须与模型、向量端口分开，以免混用搜索凭据")
 
 
 def text_model(mid, data):
     return (CHAT_MODEL or mid), False
+
+
+def fast_model(mid, data):
+    return (FAST_MODEL or mid), False
 
 
 def vision_model(mid):

@@ -31,6 +31,7 @@ _KEY_LOCK = threading.Lock()
 _KEY_CACHE: dict[str, object] = {"meta": None, "value": None}
 _MODEL_LOCK = threading.Lock()
 _MODEL_CACHE: dict[str, object] = {"profile": None, "at": 0.0}
+_FAST_MODEL_CACHE: dict[str, object] = {"port": None, "profile": None, "at": 0.0}
 _MODEL_TTL = 60.0
 _CONN_IDLE = 30.0
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -167,9 +168,17 @@ def _valid_tool_messages(messages):
     return True
 
 
+def _chat_ports() -> tuple[int, ...]:
+    fast_port = getattr(settings, "FAST_PORT", settings.CHAT_PORT)
+    if fast_port != settings.CHAT_PORT:
+        return (settings.CHAT_PORT, fast_port)
+    return (settings.CHAT_PORT,)
+
+
 def _validate(port, route, payload):
     # 严格限制请求体字段集合；若配置了后端扩展参数（如 strata_mcp），也在网络边界强制校验。
-    if (port, route) == (settings.CHAT_PORT, "models") and payload is None:
+    chat_ports = _chat_ports()
+    if port in chat_ports and route == "models" and payload is None:
         return
     if isinstance(payload, dict):
         if ((port, route) == (settings.EMBED_PORT, "embeddings") and set(payload) == {"model", "input"}
@@ -178,7 +187,7 @@ def _validate(port, route, payload):
             return
         extra = _extra_body()
         expected_keys = {"model", "messages", "stream", "temperature", "max_tokens", "tool_choice", "tools", *extra}
-        if ((port, route) == (settings.CHAT_PORT, "chat/completions")
+        if (port in chat_ports and route == "chat/completions"
                 and set(payload) == expected_keys
                 and isinstance(payload["model"], str) and isinstance(payload["messages"], list)
                 and type(payload["max_tokens"]) is int
@@ -341,6 +350,10 @@ def _exchange(port, route, payload):
         from .inference_priority import _live
         if _live.get() and not _visual.get():
             headers["X-Priority"] = "realtime"
+    elif port == getattr(settings, "FAST_PORT", settings.CHAT_PORT):
+        fast_key = os.environ.get(getattr(settings, "FAST_KEY_ENV", "JIECHA_FAST_KEY"), "").strip()
+        if fast_key:
+            headers["Authorization"] = "Bearer " + fast_key
     from .autonomous import timeout
     body = json.dumps(payload, ensure_ascii=False).encode() if payload else None
     method = "POST" if body else "GET"
@@ -507,6 +520,66 @@ def complete(messages, *, max_tokens=1200, temperature=0.25):
     if choice.get("finish_reason") == "length":
         raise TextTruncated("本地模型没有返回完整答复")
     if not text or re.search(r"</?(?:think|analysis|thinking)\b",text,re.I):
+        raise RuntimeError("本地模型没有返回完整答复")
+    return text
+
+
+def _fast_model() -> tuple[int, str, bool]:
+    """解析后台/轻量判断模型（JIECHA_FAST_MODEL / JIECHA_FAST_PORT），未配置时沿用主对话模型。"""
+    fast_port = getattr(settings, "FAST_PORT", settings.CHAT_PORT)
+    configured = getattr(settings, "FAST_MODEL", "").strip()
+    if not configured and fast_port == settings.CHAT_PORT:
+        mid, shared = _text_model()
+        return settings.CHAT_PORT, mid, shared
+    resolver = getattr(settings, "fast_model", lambda mid, _data: (configured or mid, False))
+    if configured:
+        mid, shared = resolver(configured, [{"id": configured}])
+        return fast_port, mid, shared
+    if _http is _REAL_HTTP:
+        now = time.monotonic()
+        with _MODEL_LOCK:
+            cached = _FAST_MODEL_CACHE["profile"]
+            if (
+                _FAST_MODEL_CACHE["port"] == fast_port
+                and isinstance(cached, tuple)
+                and now - float(_FAST_MODEL_CACHE["at"]) < _MODEL_TTL
+            ):
+                return fast_port, cached[0], cached[1]
+    data = _request(fast_port, "models").get("data") or []
+    if not data or not isinstance(data[0], dict) or not isinstance(data[0].get("id"), str):
+        raise RuntimeError("本地模型列表为空")
+    profile = resolver(data[0]["id"], data)
+    if _http is _REAL_HTTP:
+        with _MODEL_LOCK:
+            _FAST_MODEL_CACHE["port"] = fast_port
+            _FAST_MODEL_CACHE["profile"] = profile
+            _FAST_MODEL_CACHE["at"] = time.monotonic()
+    return fast_port, profile[0], profile[1]
+
+
+def complete_fast(messages, *, max_tokens=768, temperature=0.15):
+    """用于后台黑话/事件提取与连发分类等轻量任务的快速模型通道；未单独配置时透明回退至 complete()。"""
+    fast_port = getattr(settings, "FAST_PORT", settings.CHAT_PORT)
+    configured = getattr(settings, "FAST_MODEL", "").strip()
+    if not configured and fast_port == settings.CHAT_PORT:
+        return complete(messages, max_tokens=max_tokens, temperature=temperature)
+    port, model, shared_budget = _fast_model()
+    if shared_budget and type(max_tokens) is int and max_tokens > 0:
+        max_tokens = max(max_tokens, 512 if max_tokens <= 240 else 768)
+    data = _request(port, "chat/completions", {
+        "model": model, "messages": safety.clean(messages), "stream": False,
+        "tools": [], "tool_choice": "none",
+        "temperature": temperature, "max_tokens": max_tokens,
+        **_extra_body(),
+    })
+    choices = data.get("choices") or []
+    if not choices or not isinstance(choices[0], dict) or not isinstance(choices[0].get("message"), dict):
+        raise RuntimeError("本地模型没有返回完整答复")
+    choice = choices[0]
+    text = visible(choice["message"].get("content") or "")
+    if choice.get("finish_reason") == "length":
+        raise TextTruncated("本地模型没有返回完整答复")
+    if not text or re.search(r"</?(?:think|analysis|thinking)\b", text, re.I):
         raise RuntimeError("本地模型没有返回完整答复")
     return text
 
